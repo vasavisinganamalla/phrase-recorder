@@ -12,7 +12,7 @@ async kind => {
     };
     function handle(e){
       stop(e);if(e.type!=='click')return;
-      const target=e.target.closest(kind==='phrase field'?'textarea,input,[contenteditable=true]':'button,[role=button],a') || e.target;
+      const target=kind==='response text area'?e.target:e.target.closest(kind==='phrase field'?'textarea,input,[contenteditable=true]':'button,[role=button],a') || e.target;
       if(kind==='phrase field'&&!target.matches('textarea,input,[contenteditable=true]')){
         note.textContent='Choose an editable text field';return;
       }

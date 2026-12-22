@@ -4,7 +4,9 @@ cd "$(dirname "$0")"
 app="${1:-$HOME/Desktop/Phrase Recorder.app}"
 test ! -e "$app" || { echo "Destination already exists"; exit 1; }
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-cp app.py recorder.py teach.js share.html README.md "$app/Contents/Resources/"
+cp app.py native.py detect.js recorder.py teach.js share.html README.md "$app/Contents/Resources/"
+python3 build_icon.py "$app/Contents/Resources/Phrase.icns"
+swiftc -parse-as-library -target arm64-apple-macos15.0 Native.swift -o "$app/Contents/Resources/Native"
 lib=$(python3 -c 'import sysconfig;print(sysconfig.get_path("purelib"))')
 cp -R "$lib" "$app/Contents/Resources/packages"
 py=$(python3 -c 'import sys;print(sys._base_executable)')
@@ -12,6 +14,7 @@ clang "-DPYTHON=\"$py\"" launcher.c -o "$app/Contents/MacOS/PhraseRecorder"
 cat > "$app/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
+<key>CFBundleIconFile</key><string>Phrase.icns</string>
 <key>CFBundleName</key><string>Phrase Recorder</string>
 <key>CFBundleIdentifier</key><string>local.phraserecorder.desktop</string>
 <key>CFBundleExecutable</key><string>PhraseRecorder</string>

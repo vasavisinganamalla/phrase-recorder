@@ -68,12 +68,15 @@ def save(control,path):
             '-vf','pad=ceil(iw/2)*2:ceil(ih/2)*2','-c:v','libx264','-preset','veryfast',
             '-crf','19','-pix_fmt','yuv420p','-c:a','aac','-b:a','192k','-movflags','+faststart',str(partial)],
            check=True,timeout=600)
+    validate(partial)
+    partial.rename(path)
+    raw.unlink()
+
+def validate(partial):
     report=sp.run([FF,'-xerror','-i',str(partial),'-map','0:v:0','-map','0:a:0','-af','volumedetect','-f','null','-'],capture_output=True,text=True,check=True,timeout=180).stderr
     peak=re.search(r'max_volume: ([-.0-9]+)',report)
     if not peak or float(peak[1])<-50 or not re.search(r'frame= *[1-9]',report):
         raise RuntimeError('Missing frames or silent export.')
-    partial.rename(path)
-    raw.unlink()
 
 def playback(page,selector,cap,limit=120):
     page.evaluate(WATCH)
@@ -101,9 +104,11 @@ def playback(page,selector,cap,limit=120):
         page.wait_for_timeout(80)
     raise RuntimeError('Playback timed out. Batch stopped.')
 
-def record(page,field,play,phrase,source,path):
+def record(page,field,play,phrase,source,path,submit=None,result=None):
     page.bring_to_front()
     entry=page.locator(field)
+    before=page.locator(result).last.inner_text() if result and page.locator(result).count() else ''
+    if not entry.is_editable(): raise RuntimeError('Input is no longer editable. Teach controls again.')
     if play==GOOGLE:
         clear=page.locator('button[aria-label="Clear source text"]')
         if clear.is_visible():
@@ -115,6 +120,18 @@ def record(page,field,play,phrase,source,path):
     page.wait_for_timeout(1500)
     if entry.evaluate("e=>e.value??e.innerText").strip()!=phrase:
         raise RuntimeError('Phrase field changed unexpectedly.')
+    if submit:
+        page.locator(submit).click(timeout=8000)
+    if result:
+        page.wait_for_function("""([sel,old])=>{
+            const el=[...document.querySelectorAll(sel)].at(-1);
+            return el && el.innerText.trim() && el.innerText!==old
+        }""",arg=[result,before],timeout=45000)
+        for _ in range(45):
+            current=page.locator(result).last.inner_text()
+            page.wait_for_timeout(1200)
+            if current==page.locator(result).last.inner_text() and current.strip():break
+        else: raise RuntimeError('Response did not settle.')
     if play==GOOGLE:
         page.locator(play).wait_for(state='visible',timeout=15000)
         page.wait_for_timeout(600)
@@ -169,19 +186,34 @@ def languages(page):
 def controls(page,site,input=input,print=print):
     if urlsplit(page.url).hostname=='translate.google.com' and page.locator('textarea:visible').count()==1:
         print('Google Translate uses the translated Listen button (English interface).')
-        return 'textarea:visible',GOOGLE
+        return 'textarea:visible',GOOGLE,None,None
     directory=Path.home()/'Library/Application Support/PhraseRecorder'
     directory.mkdir(parents=True,exist_ok=True)
     profile=directory/(key(site)+'.json')
-    if profile.exists() and input('Reuse saved field and output Play button? [Y/n] ').lower()!='n':
-        return json.loads(profile.read_text())
-    print('If needed, enter a harmless example first to reveal the output Play button.')
-    field=page.evaluate(TEACH,'phrase field')
-    if not field: raise KeyboardInterrupt
-    play=page.evaluate(TEACH,'translated output Play button')
-    if not play: raise KeyboardInterrupt
-    profile.write_text(json.dumps([field,play]))
-    return field,play
+    detected=page.evaluate(Path(__file__).with_name('detect.js').read_text())
+    if profile.exists():
+        saved=json.loads(profile.read_text())
+        if len(saved)==4 and all(not q or (page.locator(q).count()==1 and page.locator(q).is_visible()) for q in saved):
+            if input('Reuse confirmed controls for this site?')=='y':return saved
+    field,play,submit,result=[detected[k] for k in ('field','play','submit','result')]
+    if field and play and not detected['ambiguous'] and (not submit or result):
+        if input(f'Reuse detected controls? Input {field}, output Play {play}, submit {submit or "none"}, response {result or "none"}.')=='y':
+            profile.write_text(json.dumps([field,play,submit,result]))
+            return field,play,submit,result
+    input('Prepare a harmless example so the output and playback control are visible. Click OK to teach missing controls.')
+    page.bring_to_front()
+    def teach(kind):
+        q=page.evaluate(TEACH,kind)
+        if not q:raise KeyboardInterrupt
+        return q
+    field=teach('phrase field')
+    play=teach('translated output Play button')
+    submit=teach('Send or Translate button') if input('Reuse a Send or Translate step? Choose Yes to teach that button.')=='y' else None
+    if submit or input('Reuse an output text area to wait for a fresh response?')=='y':
+        result=teach('response text area')
+    else:result=None
+    profile.write_text(json.dumps([field,play,submit,result]))
+    return field,play,submit,result
 
 def main():
     selected=sp.check_output(['osascript','-e','POSIX path of (choose file with prompt "Choose the Excel workbook")'],text=True).strip()
@@ -219,9 +251,9 @@ def run(rows,url,folder,workbook,input=input,print=print,stopped=lambda:False):
         lang=input('Confirm the selected languages and voice by typing a label (e.g. English-Hindi): ').strip()
         if not lang: raise ValueError('A language label is required.')
         page.bring_to_front()
-        field,play=controls(page,site,input,print)
+        field,play,submit,result=controls(page,site,input,print)
         pair=languages(page)
-        identity=key(workbook,rows,url,site,lang,pair,field,play)
+        identity=key(workbook,rows,url,site,lang,pair,field,play,submit,result)
         label=re.sub(r'[^\w -]','_',lang)[:40]
         name='Google Translate' if play==GOOGLE else urlsplit(site).hostname
         prefix=f'{name} - {label} - '
@@ -239,12 +271,12 @@ def run(rows,url,folder,workbook,input=input,print=print,stopped=lambda:False):
                 print('Verify that the preview shows the phrase tab.')
                 if input(f'Type START to record clip {i} of {len(rows)}. ')!='START': return
             try:
-                if page.evaluate('location.origin+location.pathname')!=site or languages(page)!=pair:
+                if page.evaluate('location.origin')!=urlsplit(site).scheme+'://'+urlsplit(site).netloc or languages(page)!=pair:
                     raise RuntimeError('Site or language changed.')
                 if path.exists():
                     path.rename(path.with_suffix('.unverified-'+uuid.uuid4().hex+'.mp4'))
                 print(f'Recording {i}/{len(rows)}')
-                record(page,field,play,phrase,source,path)
+                record(page,field,play,phrase,source,path,submit,result)
                 if languages(page)!=pair: raise RuntimeError('Language changed during recording.')
                 if first:
                     sp.run(['open',str(path)],check=True)
