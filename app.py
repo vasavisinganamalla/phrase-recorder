@@ -94,6 +94,7 @@ def show(*args):
         n,total=map(int,msg.split()[1].split('/'))
         progress['value']=100*(n-1)/total
     if msg.startswith('All clips'):progress['value']=100
+    if msg.startswith('Review pending'):guide.set('Your video is saved. Start with the same phrases and settings to record it again. Earlier approved clips are kept.')
     status.set(msg)
 def dialog(prompt):
     root.lift()
@@ -105,6 +106,7 @@ def dialog(prompt):
         if messagebox.askokcancel('Start recording','Record the selected app window and app audio? Close other windows and silence other sounds in this app.' if 'selected app' in prompt else 'Check that the preview shows the correct website tab with audio. Start recording?'):return 'START'
     elif prompt.startswith('Check picture'):
         if messagebox.askyesno('Review first clip','Watch the first video. Is the voice, picture and ending correct? Close the player and choose Yes to continue.'):return 'GO'
+        return 'REVIEW'
     elif prompt.startswith('Reuse'):
         return 'y' if messagebox.askyesno('Confirm controls',prompt) else 'n'
     else:

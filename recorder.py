@@ -42,7 +42,7 @@ def controller(context):
     control.route('http://127.0.0.1:8765/',lambda route:route.fulfill(content_type='text/html',body=html))
     control.goto('http://127.0.0.1:8765/')
     control.bring_to_front()
-    control.wait_for_function('window.ready===true',timeout=180000)
+    control.wait_for_function('window.ready===true',polling=150,timeout=180000)
     return control
 
 def begin(control):
@@ -84,6 +84,7 @@ def playback(page,selector,cap,limit=120):
     initial=page.evaluate(STATE,selector)[2]
     start=now()
     button.click(timeout=5000)
+    page.mouse.move(2,2)
     paused=False
     while now()-start<limit:
         ok,quiet,_=cap.evaluate('sample()')
@@ -135,7 +136,6 @@ def record(page,field,play,phrase,source,path,submit=None,result=None):
     if play==GOOGLE:
         page.locator(play).wait_for(state='visible',timeout=15000)
         page.wait_for_timeout(600)
-    page.mouse.move(2,2)
     page.locator(play).click(trial=True)
     page.mouse.move(2,2)
     begin(source)
@@ -282,6 +282,7 @@ def run(rows,url,folder,workbook,input=input,print=print,stopped=lambda:False):
                     sp.run(['open',str(path)],check=True)
                     if input('Check picture, language, voice and ending. Close player. Type GO to accept and continue. ')!='GO':
                         checkpoint(folder,i,'REVIEW','pending')
+                        print('Review pending. The batch has stopped.')
                         return
                     first=False
                 checkpoint(folder,i,'OK',digest(path))

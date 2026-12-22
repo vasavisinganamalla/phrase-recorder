@@ -25,7 +25,7 @@ async function connect(s){
  };
  source.connect(processor);processor.connect(ctx.destination);
  preview.srcObject=s;await preview.play();
- window.ready=true;share.disabled=true;statusText.textContent='Connected. Verify the preview, then return to Terminal.';
+ window.ready=true;share.disabled=true;statusText.textContent='Connected. Verify the preview, then return to Phrase Recorder.';
 }
 share.onclick=async()=>{
  try{await connect(await navigator.mediaDevices.getDisplayMedia({video:{frameRate:30},audio:{suppressLocalAudioPlayback:false},selfBrowserSurface:'exclude',surfaceSwitching:'exclude'}))}

@@ -44,7 +44,10 @@ def run(rows,target,folder,identity,ask,show,stopped):
             raw.rename(path)
             if first:
                 sp.run(['open',str(path)],check=True)
-                ask('Check picture and voice before continuing.')
+                if ask('Check picture and voice before continuing.')!='GO':
+                    r.checkpoint(folder,i,'REVIEW','pending')
+                    show('Review pending. The batch has stopped.')
+                    return
                 first=False
             r.checkpoint(folder,i,'OK',r.digest(path))
         except (Exception,KeyboardInterrupt) as exc:
