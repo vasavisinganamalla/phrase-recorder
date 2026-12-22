@@ -26,7 +26,7 @@ STATE = """sel=>{
  return [s.active.size,s.ended,b?[b.innerText,b.title,b.getAttribute('aria-label'),b.getAttribute('data-state'),b.getAttribute('aria-pressed')].join(' ').trim():null];
 }"""
 
-def choose(items, prompt):
+def choose(items, prompt,input=input,print=print):
     if not items:
         raise RuntimeError('No available '+prompt+'. Check device installation and macOS permissions.')
     for i, item in enumerate(items,1):
@@ -118,7 +118,9 @@ def record(page,field,play,phrase,source,path):
     if play==GOOGLE:
         page.locator(play).wait_for(state='visible',timeout=15000)
         page.wait_for_timeout(600)
+    page.mouse.move(2,2)
     page.locator(play).click(trial=True)
+    page.mouse.move(2,2)
     begin(source)
     reason=playback(page,play,source)
     page.wait_for_timeout(1000)
@@ -164,7 +166,7 @@ def languages(page):
     q=parse_qs(urlsplit(page.url).query)
     return [q.get(k,[''])[0] for k in ('sl','tl')]
 
-def controls(page,site):
+def controls(page,site,input=input,print=print):
     if urlsplit(page.url).hostname=='translate.google.com' and page.locator('textarea:visible').count()==1:
         print('Google Translate uses the translated Listen button (English interface).')
         return 'textarea:visible',GOOGLE
@@ -198,6 +200,9 @@ def main():
     if input('Save to Desktop? [Y/n] ').strip().lower()=='n':
         folder=Path(sp.check_output(['osascript','-e','POSIX path of (choose folder with prompt "Where should videos go?")'],text=True).strip())
     url=input('Site URL including https:// ').strip()
+    run(rows,url,folder,[digest(Path(selected)),sheet.title,col,row])
+
+def run(rows,url,folder,workbook,input=input,print=print,stopped=lambda:False):
     if not url.startswith(('https://','http://')): raise ValueError('Expected a web URL.')
     with sync_playwright() as pw:
         browser=pw.chromium.launch(channel='chrome',headless=False,args=['--start-maximized','--disable-background-timer-throttling','--disable-renderer-backgrounding'])
@@ -207,16 +212,16 @@ def main():
         input('Log in, select the language and open the phrase screen. Return here and press Return. ')
         pages=[p for p in context.pages if not p.is_closed()]
         titles=[f"{i+1} {p.title()}" for i,p in enumerate(pages)]
-        page=pages[0] if len(pages)==1 else pages[titles.index(choose(titles,"tab"))]
+        page=pages[0] if len(pages)==1 else pages[titles.index(choose(titles,"tab",input,print))]
         page.set_default_timeout(8000)
         page.bring_to_front()
         site=page.evaluate('location.origin+location.pathname')
         lang=input('Confirm the selected languages and voice by typing a label (e.g. English-Hindi): ').strip()
         if not lang: raise ValueError('A language label is required.')
         page.bring_to_front()
-        field,play=controls(page,site)
+        field,play=controls(page,site,input,print)
         pair=languages(page)
-        identity=key(digest(Path(selected)),sheet.title,col,row,rows,url,site,lang,pair,field,play)
+        identity=key(workbook,rows,url,site,lang,pair,field,play)
         label=re.sub(r'[^\w -]','_',lang)[:40]
         name='Google Translate' if play==GOOGLE else urlsplit(site).hostname
         prefix=f'{name} - {label} - '
@@ -227,7 +232,9 @@ def main():
         first=True
         source=None
         for i,phrase,path in jobs:
+            if stopped(): raise KeyboardInterrupt
             if first:
+                print('In Chrome, choose the website tab and share tab audio.')
                 source=controller(context)
                 print('Verify that the preview shows the phrase tab.')
                 if input(f'Type START to record clip {i} of {len(rows)}. ')!='START': return

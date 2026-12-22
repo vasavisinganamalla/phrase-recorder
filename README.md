@@ -1,5 +1,8 @@
 # Phrase Recorder for Mac
 
+**Desktop app** — Double-click Phrase Recorder on the Desktop. Choose Excel and the column settings, or paste one column without a header. Check the site address, click Start and choose your languages in Chrome. Return to the app to confirm and label the language pair. Share the website tab with audio when prompted. Approve the first clip after watching it. Show videos opens the batch folder. Stop after clip pauses before the next phrase. The app uses the installed Python and Chrome on this Mac.
+
+
 Double-click **Start.command** in Finder. Keep the folder together. Requires Google Chrome and Python 3.11 or newer. The first launch downloads Playwright, openpyxl and imageio-ffmpeg into an isolated environment under Library/Application Support/PhraseRecorder. No subscription or API key is needed.
 
 1. Choose an Excel workbook (.xlsx or .xlsm), worksheet, phrase column and first data row. Use row 2 for one header. Use plain text cells. Blank cells are skipped, hidden rows are included and formulas require cached results.
