@@ -8,13 +8,7 @@ cp app.py recorder.py teach.js share.html README.md "$app/Contents/Resources/"
 lib=$(python3 -c 'import sysconfig;print(sysconfig.get_path("purelib"))')
 cp -R "$lib" "$app/Contents/Resources/packages"
 py=$(python3 -c 'import sys;print(sys._base_executable)')
-cat > "$app/Contents/MacOS/PhraseRecorder" <<LAUNCH
-#!/bin/bash
-cd "\$(dirname "\$0")/../Resources" || exit 1
-export PYTHONPATH="\$PWD/packages"
-exec "$py" -Bs "\$PWD/app.py" "\$@"
-LAUNCH
-chmod +x "$app/Contents/MacOS/PhraseRecorder"
+clang "-DPYTHON=\"$py\"" launcher.c -o "$app/Contents/MacOS/PhraseRecorder"
 cat > "$app/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
