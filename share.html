@@ -9,7 +9,9 @@ const preview=document.querySelector('video');
 const tick=()=>{frames++;preview.requestVideoFrameCallback(tick)};
 preview.requestVideoFrameCallback(tick);
 window.ready=false;
+function matches(s){return !window.expectedTab||s.getVideoTracks()[0]?.getCaptureHandle?.()?.handle===window.expectedTab}
 async function connect(s){
+ if(!matches(s)){s.getTracks().forEach(t=>t.stop());throw Error('That tab does not match the selected website. Choose the exact phrase tab and try again.')}
  stream=s;
  if(s.getVideoTracks()[0]?.getSettings().displaySurface!=='browser'||!s.getAudioTracks().length){
    s.getTracks().forEach(t=>t.stop());throw Error('Select a Chrome tab and include tab audio. Try again.');
@@ -31,7 +33,7 @@ share.onclick=async()=>{
  try{await connect(await navigator.mediaDevices.getDisplayMedia({video:{frameRate:30},audio:{suppressLocalAudioPlayback:false},selfBrowserSurface:'exclude',surfaceSwitching:'exclude'}))}
  catch(e){statusText.textContent=e.message}
 };
-function healthy(){return stream.getTracks().every(t=>t.readyState==='live'&&!t.muted)&&ctx.state==='running'&&performance.now()-lastSample<1000&&!problem}
+function healthy(){return matches(stream)&&stream.getTracks().every(t=>t.readyState==='live'&&!t.muted)&&ctx.state==='running'&&performance.now()-lastSample<1000&&!problem}
 function begin(){
  chunks=[];blob=null;problem=false;lastSound=-Infinity;
  rec=new MediaRecorder(stream,{mimeType:'video/webm;codecs=vp8,opus',videoBitsPerSecond:6000000});

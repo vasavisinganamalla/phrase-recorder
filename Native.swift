@@ -9,12 +9,12 @@ func attr(_ e:AXUIElement,_ key:String)->CFTypeRef? {
  guard AXUIElementCopyAttributeValue(e,key as CFString,&v) == .success else{return nil}
  return v
 }
-func element(_ pid:pid_t,_ point:CGPoint,_ isField:Bool)->AXUIElement {
+func element(_ pid:pid_t,_ point:CGPoint,_ isField:Bool,_ output:Bool=false)->AXUIElement {
  var result:AXUIElement?
  guard AXUIElementCopyElementAtPosition(AXUIElementCreateApplication(pid),Float(point.x),Float(point.y),&result) == .success,var e=result else {fail("Cannot locate the taught control. Check Accessibility permissions.")}
  for _ in 0..<5 {
    let role=attr(e,"AXRole") as? String ?? ""
-   if isField ? ["AXTextField","AXTextArea","AXComboBox"].contains(role) : role=="AXButton" {
+   if output ? ["AXStaticText","AXTextArea","AXTextField"].contains(role) : (isField ? ["AXTextField","AXTextArea","AXComboBox"].contains(role) : role=="AXButton") {
      if (attr(e,"AXSubrole") as? String)=="AXSecureTextField" {fail("Secure fields are unsupported.")}
      return e
    }
@@ -86,22 +86,34 @@ final class Monitor:NSObject,SCStreamOutput,SCRecordingOutputDelegate {
   if args[1]=="teach" {
    try await Task.sleep(for:.seconds(5))
    guard let point=CGEvent(source:nil)?.location,rect.contains(point),app.isActive else {fail("Keep the pointer inside the selected app.")}
-   _=element(app.processIdentifier,point,args[3]=="field")
+   _=element(app.processIdentifier,point,args[3]=="field",args[3]=="displayed output text")
    print("\(point.x-rect.minX) \(point.y-rect.minY) \(rect.width) \(rect.height)");return
   }
-  guard args[1]=="record",args.count==6 else{fail("Invalid recording request.")}
-  func locate(_ raw:String,_ field:Bool)->AXUIElement {
+  guard args[1]=="record",args.count==7 else{fail("Invalid recording request.")}
+  func locate(_ raw:String,_ field:Bool,_ output:Bool=false)->AXUIElement {
    let v=raw.split(separator:" ").compactMap{Double($0)}
    guard v.count==4,v[2]==rect.width,v[3]==rect.height else{fail("Window size changed. Teach controls again.")}
    let point=CGPoint(x:rect.minX+v[0],y:rect.minY+v[1])
    guard rect.contains(point) else{fail("Control outside the target window.")}
-   return element(app.processIdentifier,point,field)
+   return element(app.processIdentifier,point,field,output)
   }
   let text=String(decoding:FileHandle.standardInput.readDataToEndOfFile(),as:UTF8.self)
+  func readOutput()->String { (attr(locate(args[5],false,true),"AXValue") as? String) ?? "" }
+  let before=readOutput()
   let entry=locate(args[3],true)
   guard AXUIElementSetAttributeValue(entry,"AXValue" as CFString,text as CFString) == .success else{fail("This app does not support accessible text entry.")}
   try await Task.sleep(for:.seconds(2))
   guard attr(entry,"AXValue") as? String == text else{fail("Could not verify phrase entry.")}
+  var visible=""
+  for _ in 0..<40 {
+   let candidate=readOutput()
+   if candidate != before && !candidate.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty {
+     try await Task.sleep(for:.seconds(1))
+     if readOutput()==candidate {visible=candidate;break}
+   }
+   try await Task.sleep(for:.milliseconds(300))
+  }
+  guard !visible.isEmpty else{fail("Output missing or unchanged. Check the taught output text.")}
   let button=locate(args[4],false)
   let filter=SCContentFilter(desktopIndependentWindow:win)
   let cfg=SCStreamConfiguration()
@@ -112,7 +124,7 @@ final class Monitor:NSObject,SCStreamOutput,SCRecordingOutputDelegate {
   let monitor=Monitor()
   try stream.addStreamOutput(monitor,type:.audio,sampleHandlerQueue:.main)
   let config=SCRecordingOutputConfiguration()
-  config.outputURL=URL(fileURLWithPath:args[5])
+  config.outputURL=URL(fileURLWithPath:args[6])
   let output=SCRecordingOutput(configuration:config,delegate:monitor)
   try stream.addRecordingOutput(output)
   try await stream.startCapture()
@@ -129,5 +141,7 @@ final class Monitor:NSObject,SCStreamOutput,SCRecordingOutputDelegate {
   try await stream.stopCapture()
   for _ in 0..<100 where !monitor.done {try await Task.sleep(for:.milliseconds(100))}
   if !monitor.done {fail("Recording did not finalize.")}
+  guard readOutput()==visible else{fail("Output changed during recording.")}
+  print(Data(visible.utf8).base64EncodedString())
  }
 }

@@ -1,36 +1,73 @@
 # Phrase Recorder for Mac
 
-**Desktop app** — Double-click Phrase Recorder on the Desktop. Choose Excel and the column settings, or paste one column without a header. Check the site address, click Start and choose your languages in Chrome. Return to the app to confirm and label the language pair. Share the website tab with audio when prompted. Approve the first clip after watching it. Show videos opens the batch folder. Stop after clip pauses before the next phrase. The app uses the installed Python and Chrome on this Mac.
+Record a website reading a list of phrases aloud. Phrase Recorder fills the input, waits for a new result, starts recording and clicks the output speaker. It saves one numbered MP4 per phrase and copies the displayed output into Excel. You choose the site, languages and voice. The app does not translate or correct the text itself.
 
+## Build on another Mac
 
-Double-click **Start.command** in Finder. Keep the folder together. Requires Google Chrome and Python 3.11 or newer. The first launch downloads Playwright, openpyxl and imageio-ffmpeg into an isolated environment under Library/Application Support/PhraseRecorder. No subscription or API key is needed.
+Use an Apple silicon Mac running macOS 15 or later, Google Chrome in Applications, and the [Python 3.14 universal installer](https://www.python.org/downloads/macos/) with Tk. Install Apple Command Line Tools with `xcode-select --install` if needed. Wait for installation to finish. The build uses Git, Clang, Swift and the macOS SDK. Internet access is needed for downloads and your target website.
 
-1. Choose an Excel workbook (.xlsx or .xlsm), worksheet, phrase column and first data row. Use row 2 for one header. Use plain text cells. Blank cells are skipped, hidden rows are included and formulas require cached results.
-2. Press Return to save in a named batch folder on your Desktop or type n to choose another destination. Enter the website URL. Log in manually in the new Chrome window, select languages and voice, and return to Terminal. Use a stable URL without secret tokens. The selected phrases will be entered on that site.
-3. Enter a consistent label for your language pair and voice. For Google Translate use the English interface at https://translate.google.com/ and explicitly select both languages. The recorder targets **Listen to translation**. On other sites, first enter a harmless example manually if needed to reveal Play. Follow the prompts to click the phrase field and then the **output** Play control. Select No to reteach saved controls if the layout changes.
-4. Click **Choose website tab**. Choose Chrome Tab, select the phrase site, enable **Also share tab audio** and verify the preview. Keep both tabs open. The recorder leaves macOS output settings alone and uses no microphone. Only the selected tab is shared. The local preview page is served inside the browser by Playwright.
-5. Type START in Terminal. Review the first new MP4, close the player and type GO to approve and continue. Any other response leaves the clip unapproved. Keep the Mac awake. Avoid interacting with the site during a batch. Press Control-C in Terminal to stop.
+Run these commands in Terminal from a folder where you want the project.
 
-## Recovery
+```bash
+git clone https://github.com/vasavisinganamalla/phrase-recorder.git
+cd phrase-recorder
+python3.14 -m venv .venv
+source .venv/bin/activate
+python3 -m pip install -r requirements.txt
+./package.sh "$PWD/Phrase Recorder.app"
+"./Phrase Recorder.app/Contents/MacOS/PhraseRecorder" --smoke-test
+open "Phrase Recorder.app"
+```
 
-Each run uses a folder identified by workbook contents, sheet, column, first row, URL, site, language label, URL language codes and controls. Reuse the same settings and parent folder to resume. Change the label when changing a voice or language that is invisible in the URL. The app cannot read every site's language settings. Approved files are skipped only when their checksums match. Unapproved files are preserved under a new name. The progress.log file records clip numbers and outcomes. Incomplete conversions may leave local WebM or partial MP4 files. Use a private destination and run only one copy at a time.
+The smoke test opens a window briefly and prints **GUI ready**. Alternatively, double-click **Start.command** in a fresh checkout to install dependencies, build and open the app. Both methods refuse to replace an existing bundle. For a rebuild, choose another destination such as `./package.sh "$PWD/New Build.app"`.
 
-## Limits
+Quit the test copy. In Finder, drag **Phrase Recorder.app** to Applications, open it there and drag its icon to the Dock. Use the Dock for future launches. The app bundles the Python packages, Playwright driver and FFmpeg. It uses the installed Chrome and the Python interpreter path recorded at build time. Keep Python installed and rebuild on each Mac. This is a local build without Developer ID notarization. Follow your organization's software policy.
 
-The recorder waits for encoded data and sound, then watches media end events, Pause returning to its initial state, or three seconds of silence when no media element is active. It adds one second afterward. A long internal pause can end a clip early. Sound must start within 15 seconds and playback must finish within 120 seconds. An error stops the batch for inspection. Export checks video frames and audio level. These checks cannot verify the spoken words or a slow translation. Review samples throughout large runs. Sites may change controls, throttle requests or block automation. Embedded frames, shadow DOM and some custom editors are unsupported.
+## Prepare phrases
 
-For an offline test, run test_offline.py with the installed environment's Python. It uses a mock page, generated frames and tones, plus 1,000 simulated progress entries. It does not share a real screen or contact a translation site.
+Close the workbook in Excel before starting. Use a simple local .xlsx file with one phrase per row in any language. A header is optional. Common headers such as **Phrases**, **Input phrases** and **Source text** are recognized. Leave the next column empty for output. For example, a single column can contain the header Input phrases followed by Good morning and Where is the station? on separate rows.
 
-## Guided setup
+Visible sheets are scanned. Blank cells are skipped, repeated phrases retain separate rows and hidden rows may be included. If several lists match, choose by worksheet name and sample text. Check the preview and count. Avoid formulas, macros, merged cells, charts and complex formatting. Excel libraries may change advanced features when saving. Keep an independent copy of important workbooks.
 
-Open Phrase Recorder from Applications or its Dock icon. Choose Google Translate, ChatGPT, DeepL, Helen, CTT, K2 Translate, Other website or Mac application. Only Google Translate has been tested live. The other website names are editable profiles. Supply the correct URL and sign in yourself. URLs with queries or fragments are not remembered. Choose languages manually. For a chat service, configure translation instructions yourself before starting.
+## Record a website
 
-On custom websites, prepare a harmless example so the response and playback buttons are visible. Review detected controls. When asked to teach, click the input and output Play, then identify Send if needed and the response text. Send workflows wait for changed, stable output. Interfaces that append a new conversation bubble, hide controls until hover, or change layouts may require reteaching. Check the first video and stop if the wrong response plays.
+1. Click **Choose Excel** and select the file. Alternatively, click **Clear** and paste one phrase per line without a header.
+2. Under **Target**, choose **Website**, a site and **Open Chrome**. Google Translate opens directly. For another site, navigate there in the new Chrome window. This isolated session cannot attach to your ordinary Chrome tabs. Sign in there if necessary, select your languages and voice, then return to the recorder. Choose the tab by title and domain.
+3. Leave **Review first clip before continuing** unchecked for an unattended batch after setup. Enable it for a new site or voice. Click **Start recording**. If requested, enter a consistent language and voice label for resume.
+4. Confirm detected controls. For an unfamiliar site, prepare a harmless example so all controls are visible. Follow the prompts to identify the phrase field, translated output speaker, optional Send or Translate button and the text area containing the complete result. Select the output speaker even when a source speaker is also present.
+5. On the sharing page, click **Choose website tab**. Under **Chrome Tab**, select that same website and enable **Also share tab audio**. Confirm the preview, then return to Phrase Recorder and approve starting. Chrome may ask for screen recording permission. If macOS prompts, allow the requested app under **System Settings → Privacy & Security → Screen & System Audio Recording** and restart if required. No microphone, virtual audio driver or system output change is required.
+6. If review is enabled, watch the first new MP4 and check its language, picture and ending. Close the player and choose **Yes** to continue. Declining keeps it unapproved for retry. Keep the Mac awake and avoid changing the page during recording.
+7. Click **Show results** to open the Desktop batch folder. Use **Stop after clip** for a planned pause.
 
-Mac application mode is experimental on Apple silicon with macOS 15 or later. Open a single visible window of the intended app. Use a standard editable field and Play button. Grant Accessibility and Screen & System Audio Recording to the item named by macOS if prompted and restart. No microphone is required. The helper targets one window with ScreenCaptureKit. Audio may include other sounds from the same application. Keep it quiet. Native apps needing a separate submission step, protected content, nonstandard controls, multiple visible windows or externally generated audio may not work. Do not move controls or resize during a batch. The recorder checks the input value and audio level, then waits for four seconds of quiet. A long internal pause can cut off speech. Verify the first result. Native live capture has not been tested.
+## Files, privacy and recovery
 
-For packaging, activate a dedicated Python 3.14 environment containing the three dependencies from Start.command. Run package.sh with an unused output path on an Apple silicon Mac with Command Line Tools. The resulting app references the installed Python framework.
+- Each MP4 contains the shared tab and its audio. Each phrase goes to the website you chose. The recorder does not upload videos or workbooks. Desktop files may sync through your own Mac settings.
+- For a supported workbook the app backs up the original in **Original workbook** before its first write. It adds the visible output immediately beside the input on the same row. It also keeps a **Translations** workbook in the batch folder. Pasting creates an input and output workbook. No video links or filenames are added to cells.
+- A detected lock, changed source, occupied neighboring column or unsupported file may cause a separate copy or a stop. Check the status. Keep the workbook closed during the run. Do not edit the source or results concurrently. A backup and file comparison reduce risk but cannot prevent every race with another writer.
+- Reopen the same input with the same target, languages, voice label and controls. Keep the batch folder, backup, hidden metadata and local Application Support settings intact. Approved files with matching checksums are skipped. Missing, changed or rejected clips are retried. The app preserves unverified files separately. Changing inputs or settings can create a new batch.
+- Output text, backups, local progress and control profiles may be sensitive. Keep them out of Git. The browser session is temporary.
 
-## Installed workflow regression
+## Troubleshooting and limits
 
-Run `python3 -B test_installed.py` on the test Mac with Phrase Recorder installed in Applications and Tk available. The test imports the installed program, uses a temporary home and Desktop, and opens isolated Chrome sessions. It supplies a local page with generated tones, automatically shares only the uniquely named fixture tab, simulates dialog answers and validates the preview file instead of opening a player. It checks workbook input, pasted text, delayed response and playback, declining and accepting review, completed batch resume, and silent failure. No personal workbook, real website or microphone is used.
+**No tab appears.** Use Open Chrome in the recorder, then navigate to a secure website in that window. Select its title. If sharing is rejected, choose the exact same tab and include audio. Private browsing can hide the tab identifier.
+
+**No output or sound.** Verify the output text area, speaker, languages and sign-in. The recorder stops if sound does not start within 15 seconds or playback exceeds 120 seconds. It uses media events, button state or three seconds of quiet, then waits an additional second. Long pauses can end clips early. Audio checks cannot verify every word.
+
+**Wrong result or site change.** Stop and teach the controls again. Streaming responses, hidden buttons, embedded frames, protected media and changing page layouts may not work. Google Translate was tested with an English interface. ChatGPT, DeepL, Helen, CTT and K2 Translate are setup options without live compatibility guarantees.
+
+**Mac app mode.** Experimental. Open one visible target window and select **Mac app** and the application. Choose languages there. Follow the prompts for standard editable fields, Play and accessible output text. Allow Accessibility and Screen & System Audio Recording only when prompted. Keep the window layout fixed. Other audio from that app can be included. Apps requiring a separate submit step may be unsupported.
+
+## Local tests
+
+Activate the build environment and run each script from the checkout.
+
+```bash
+python3 -B test_inputs.py
+python3 -B test_results.py
+python3 -B test_writeback.py
+python3 -B test_detection.py
+python3 -B test_offline.py
+python3 -B test_installed.py
+```
+
+The final test expects the app in Applications. It opens a dedicated Chrome window with a local fixture, uses a temporary workbook and Desktop, injects isolated synthetic audio, and simulates approval dialogs. It checks review, batch completion, resume, pasted phrases and silent failure. It does not validate live third-party services.

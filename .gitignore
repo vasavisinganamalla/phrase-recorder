@@ -16,3 +16,9 @@
 !icon.m
 !build_icon.py
 !test_installed.py
+!inputs.py
+!results.py
+!test_inputs.py
+!test_results.py
+!test_writeback.py
+!requirements.txt
