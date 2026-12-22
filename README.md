@@ -1,0 +1,19 @@
+# Phrase Recorder for Mac
+
+Double-click **Start.command** in Finder. Keep the folder together. Requires Google Chrome and Python 3.11 or newer. The first launch downloads Playwright, openpyxl and imageio-ffmpeg into an isolated environment under Library/Application Support/PhraseRecorder. No subscription or API key is needed.
+
+1. Choose an Excel workbook (.xlsx or .xlsm), worksheet, phrase column and first data row. Use row 2 for one header. Use plain text cells. Blank cells are skipped, hidden rows are included and formulas require cached results.
+2. Press Return to save in a named batch folder on your Desktop or type n to choose another destination. Enter the website URL. Log in manually in the new Chrome window, select languages and voice, and return to Terminal. Use a stable URL without secret tokens. The selected phrases will be entered on that site.
+3. Enter a consistent label for your language pair and voice. For Google Translate use the English interface at https://translate.google.com/ and explicitly select both languages. The recorder targets **Listen to translation**. On other sites, first enter a harmless example manually if needed to reveal Play. Follow the prompts to click the phrase field and then the **output** Play control. Select No to reteach saved controls if the layout changes.
+4. Click **Choose website tab**. Choose Chrome Tab, select the phrase site, enable **Also share tab audio** and verify the preview. Keep both tabs open. The recorder leaves macOS output settings alone and uses no microphone. Only the selected tab is shared. The local preview page is served inside the browser by Playwright.
+5. Type START in Terminal. Review the first new MP4, close the player and type GO to approve and continue. Any other response leaves the clip unapproved. Keep the Mac awake. Avoid interacting with the site during a batch. Press Control-C in Terminal to stop.
+
+## Recovery
+
+Each run uses a folder identified by workbook contents, sheet, column, first row, URL, site, language label, URL language codes and controls. Reuse the same settings and parent folder to resume. Change the label when changing a voice or language that is invisible in the URL. The app cannot read every site's language settings. Approved files are skipped only when their checksums match. Unapproved files are preserved under a new name. The progress.log file records clip numbers and outcomes. Incomplete conversions may leave local WebM or partial MP4 files. Use a private destination and run only one copy at a time.
+
+## Limits
+
+The recorder waits for encoded data and sound, then watches media end events, Pause returning to its initial state, or three seconds of silence when no media element is active. It adds one second afterward. A long internal pause can end a clip early. Sound must start within 15 seconds and playback must finish within 120 seconds. An error stops the batch for inspection. Export checks video frames and audio level. These checks cannot verify the spoken words or a slow translation. Review samples throughout large runs. Sites may change controls, throttle requests or block automation. Embedded frames, shadow DOM and some custom editors are unsupported.
+
+For an offline test, run test_offline.py with the installed environment's Python. It uses a mock page, generated frames and tones, plus 1,000 simulated progress entries. It does not share a real screen or contact a translation site.

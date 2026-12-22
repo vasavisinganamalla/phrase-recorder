@@ -1,0 +1,262 @@
+import re, subprocess as sp, base64
+import hashlib, json, uuid
+from urllib.parse import urlsplit,parse_qs
+from pathlib import Path
+from time import monotonic as now
+import imageio_ffmpeg, openpyxl
+from openpyxl.utils import column_index_from_string
+from playwright.sync_api import sync_playwright
+
+FF = imageio_ffmpeg.get_ffmpeg_exe()
+TEACH = Path(__file__).with_name('teach.js').read_text()
+WATCH = """() => {
+ window.clipState={active:new Set(), ended:false};
+ if(!window.clipInstalled){
+   window.clipInstalled=true;
+   document.addEventListener('playing', e=>{
+     window.clipState.active.add(e.target);window.clipState.ended=false;
+   },true);
+   document.addEventListener('ended', e=>{
+     if(window.clipState.active.delete(e.target))window.clipState.ended=true;
+   },true);
+ }
+}"""
+STATE = """sel=>{
+ const b=document.querySelector(sel), s=window.clipState;
+ return [s.active.size,s.ended,b?[b.innerText,b.title,b.getAttribute('aria-label'),b.getAttribute('data-state'),b.getAttribute('aria-pressed')].join(' ').trim():null];
+}"""
+
+def choose(items, prompt):
+    if not items:
+        raise RuntimeError('No available '+prompt+'. Check device installation and macOS permissions.')
+    for i, item in enumerate(items,1):
+        print(i, item)
+    while True:
+        val=input('Choose '+prompt+' number [1] ').strip() or '1'
+        if val.isdigit() and 1<=int(val)<=len(items):
+            return items[int(val)-1]
+
+def controller(context):
+    control=context.new_page()
+    html=Path(__file__).with_name('share.html').read_text()
+    control.route('http://127.0.0.1:8765/',lambda route:route.fulfill(content_type='text/html',body=html))
+    control.goto('http://127.0.0.1:8765/')
+    control.bring_to_front()
+    control.wait_for_function('window.ready===true',timeout=180000)
+    return control
+
+def begin(control):
+    control.evaluate('begin()')
+    deadline=now()+12
+    while now()<deadline:
+        ok,quiet,count=control.evaluate('sample()')
+        if ok and count and (quiet is None or quiet>.6):
+            control.evaluate('lastSound=-Infinity; void 0')
+            return
+        control.wait_for_timeout(80)
+    raise RuntimeError('Tab recording did not become ready. Check sharing and stop other tab sounds.')
+
+def save(control,path):
+    size=control.evaluate('finish()')
+    raw=path.with_suffix('.'+uuid.uuid4().hex+'.webm')
+    partial=raw.with_suffix('.partial.mp4')
+    with raw.open('xb') as out:
+        for offset in range(0,size,524288):
+            out.write(base64.b64decode(control.evaluate('piece',offset)))
+    control.evaluate('blob=null')
+    sp.run([FF,'-v','error','-n','-i',str(raw),'-map','0:v:0','-map','0:a:0',
+            '-vf','pad=ceil(iw/2)*2:ceil(ih/2)*2','-c:v','libx264','-preset','veryfast',
+            '-crf','19','-pix_fmt','yuv420p','-c:a','aac','-b:a','192k','-movflags','+faststart',str(partial)],
+           check=True,timeout=600)
+    report=sp.run([FF,'-xerror','-i',str(partial),'-map','0:v:0','-map','0:a:0','-af','volumedetect','-f','null','-'],capture_output=True,text=True,check=True,timeout=180).stderr
+    peak=re.search(r'max_volume: ([-.0-9]+)',report)
+    if not peak or float(peak[1])<-50 or not re.search(r'frame= *[1-9]',report):
+        raise RuntimeError('Missing frames or silent export.')
+    partial.rename(path)
+    raw.unlink()
+
+def playback(page,selector,cap,limit=120):
+    page.evaluate(WATCH)
+    button=page.locator(selector)
+    initial=page.evaluate(STATE,selector)[2]
+    start=now()
+    button.click(timeout=5000)
+    paused=False
+    while now()-start<limit:
+        ok,quiet,_=cap.evaluate('sample()')
+        if not ok:
+            raise RuntimeError('Recording stalled.')
+        active,ended,label=page.evaluate(STATE,selector)
+        if label and re.search(r'\bpause\b',label,re.I):
+            paused=True
+        if quiet is not None:
+            if ended and not active and quiet>.2:
+                return 'media ended'
+            if not active and paused and label==initial and quiet>.5:
+                return 'button reset'
+            if not active and quiet>=3:
+                return 'three seconds of silence'
+        elif now()-start>15:
+            raise RuntimeError('No shared tab sound within 15 seconds. Check routing and playback.')
+        page.wait_for_timeout(80)
+    raise RuntimeError('Playback timed out. Batch stopped.')
+
+def record(page,field,play,phrase,source,path):
+    page.bring_to_front()
+    entry=page.locator(field)
+    if play==GOOGLE:
+        clear=page.locator('button[aria-label="Clear source text"]')
+        if clear.is_visible():
+            clear.click()
+        else:
+            entry.fill('')
+        page.locator(play).wait_for(state='hidden')
+    entry.fill(phrase)
+    page.wait_for_timeout(1500)
+    if entry.evaluate("e=>e.value??e.innerText").strip()!=phrase:
+        raise RuntimeError('Phrase field changed unexpectedly.')
+    if play==GOOGLE:
+        page.locator(play).wait_for(state='visible',timeout=15000)
+        page.wait_for_timeout(600)
+    page.locator(play).click(trial=True)
+    begin(source)
+    reason=playback(page,play,source)
+    page.wait_for_timeout(1000)
+    ok,quiet,_=source.evaluate('sample()')
+    if not ok or quiet is None or quiet<.95:
+        raise RuntimeError('Sharing stopped or sound resumed during the tail.')
+    save(source,path)
+    print(path.name, reason)
+
+def phrases(sheet,col,row):
+    for (value,) in sheet.iter_rows(min_row=row,min_col=col,max_col=col,values_only=True):
+        if value is not None and str(value).strip():
+            yield str(value).strip()
+
+GOOGLE='button[aria-label="Listen to translation"]'
+
+def digest(path):
+    with path.open('rb') as f:
+        return hashlib.file_digest(f,'sha256').hexdigest()
+
+def key(*values):
+    return hashlib.sha256(json.dumps(values,sort_keys=True).encode()).hexdigest()
+
+def pending(folder,rows,prefix=""):
+    done={}
+    log=folder/'progress.log'
+    if log.exists():
+        for line in log.read_text().splitlines():
+            parts=line.split()
+            if len(parts)==3 and parts[1]=='OK':
+                done[parts[0]]=parts[2]
+    for i,phrase in enumerate(rows,1):
+        path=folder/f'{prefix}{i:04d}.mp4'
+        if path.exists() and done.get(str(i))==digest(path):
+            continue
+        yield i,phrase,path
+
+def checkpoint(folder,i,state,value):
+    with (folder/'progress.log').open('a') as f:
+        print(i,state,value,file=f)
+
+def languages(page):
+    q=parse_qs(urlsplit(page.url).query)
+    return [q.get(k,[''])[0] for k in ('sl','tl')]
+
+def controls(page,site):
+    if urlsplit(page.url).hostname=='translate.google.com' and page.locator('textarea:visible').count()==1:
+        print('Google Translate uses the translated Listen button (English interface).')
+        return 'textarea:visible',GOOGLE
+    directory=Path.home()/'Library/Application Support/PhraseRecorder'
+    directory.mkdir(parents=True,exist_ok=True)
+    profile=directory/(key(site)+'.json')
+    if profile.exists() and input('Reuse saved field and output Play button? [Y/n] ').lower()!='n':
+        return json.loads(profile.read_text())
+    print('If needed, enter a harmless example first to reveal the output Play button.')
+    field=page.evaluate(TEACH,'phrase field')
+    if not field: raise KeyboardInterrupt
+    play=page.evaluate(TEACH,'translated output Play button')
+    if not play: raise KeyboardInterrupt
+    profile.write_text(json.dumps([field,play]))
+    return field,play
+
+def main():
+    selected=sp.check_output(['osascript','-e','POSIX path of (choose file with prompt "Choose the Excel workbook")'],text=True).strip()
+    book=openpyxl.load_workbook(selected,read_only=True,data_only=True)
+    try:
+        sheet=book[choose(book.sheetnames,'worksheet')]
+        col=column_index_from_string(input('Phrase column [A] ').strip().upper() or 'A')
+        row=int(input('First data row [2] ').strip() or '2')
+        if row<1: raise ValueError('Row must be positive')
+        rows=list(phrases(sheet,col,row))
+    finally:
+        book.close()
+    if not rows: raise ValueError('No phrases found.')
+    print(len(rows),'nonblank phrases. Hidden rows are included.')
+    folder=Path.home()/'Desktop'
+    if input('Save to Desktop? [Y/n] ').strip().lower()=='n':
+        folder=Path(sp.check_output(['osascript','-e','POSIX path of (choose folder with prompt "Where should videos go?")'],text=True).strip())
+    url=input('Site URL including https:// ').strip()
+    if not url.startswith(('https://','http://')): raise ValueError('Expected a web URL.')
+    with sync_playwright() as pw:
+        browser=pw.chromium.launch(channel='chrome',headless=False,args=['--start-maximized','--disable-background-timer-throttling','--disable-renderer-backgrounding'])
+        context=browser.new_context(no_viewport=True)
+        page=context.new_page()
+        page.goto(url,wait_until='domcontentloaded')
+        input('Log in, select the language and open the phrase screen. Return here and press Return. ')
+        pages=[p for p in context.pages if not p.is_closed()]
+        titles=[f"{i+1} {p.title()}" for i,p in enumerate(pages)]
+        page=pages[0] if len(pages)==1 else pages[titles.index(choose(titles,"tab"))]
+        page.set_default_timeout(8000)
+        page.bring_to_front()
+        site=page.evaluate('location.origin+location.pathname')
+        lang=input('Confirm the selected languages and voice by typing a label (e.g. English-Hindi): ').strip()
+        if not lang: raise ValueError('A language label is required.')
+        page.bring_to_front()
+        field,play=controls(page,site)
+        pair=languages(page)
+        identity=key(digest(Path(selected)),sheet.title,col,row,rows,url,site,lang,pair,field,play)
+        label=re.sub(r'[^\w -]','_',lang)[:40]
+        name='Google Translate' if play==GOOGLE else urlsplit(site).hostname
+        prefix=f'{name} - {label} - '
+        folder=folder/(prefix+identity[:16])
+        folder.mkdir(exist_ok=True)
+        print('Saving to',folder)
+        jobs=pending(folder,rows,prefix)
+        first=True
+        source=None
+        for i,phrase,path in jobs:
+            if first:
+                source=controller(context)
+                print('Verify that the preview shows the phrase tab.')
+                if input(f'Type START to record clip {i} of {len(rows)}. ')!='START': return
+            try:
+                if page.evaluate('location.origin+location.pathname')!=site or languages(page)!=pair:
+                    raise RuntimeError('Site or language changed.')
+                if path.exists():
+                    path.rename(path.with_suffix('.unverified-'+uuid.uuid4().hex+'.mp4'))
+                print(f'Recording {i}/{len(rows)}')
+                record(page,field,play,phrase,source,path)
+                if languages(page)!=pair: raise RuntimeError('Language changed during recording.')
+                if first:
+                    sp.run(['open',str(path)],check=True)
+                    if input('Check picture, language, voice and ending. Close player. Type GO to accept and continue. ')!='GO':
+                        checkpoint(folder,i,'REVIEW','pending')
+                        return
+                    first=False
+                checkpoint(folder,i,'OK',digest(path))
+            except (Exception,KeyboardInterrupt) as exc:
+                checkpoint(folder,i,'FAILED',type(exc).__name__)
+                print('Stopped at clip',i,'Run again with the same settings to retry.')
+                raise
+        print('All clips verified against the progress log.')
+        browser.close()
+
+if __name__=='__main__':
+    try:
+        main()
+    except KeyboardInterrupt:
+        print('Stopped.')
+    except Exception as exc:
+        print('Stopped.',str(exc).split('Call log:')[0])

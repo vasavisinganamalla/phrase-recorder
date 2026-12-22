@@ -1,0 +1,8 @@
+*
+!.gitignore
+!README.md
+!Start.command
+!recorder.py
+!share.html
+!teach.js
+!test_offline.py
