@@ -122,9 +122,12 @@ async function translate(step,value,pair){
   const labels=()=>document.body.innerText.split('\n').map(x=>x.trim()).filter(Boolean);
   const langs=()=>['Caregiver','Patient'].map(k=>{const lines=labels(),i=lines.indexOf(k);return i<0?'':lines[i+1]});
   const key=()=>JSON.stringify(['HelenLive',location.origin,...langs()]);
+  const normalizeInput=s=>s.replace(/,/g,'').replace(/\s+/g,' ').trim().replace(/\bany more\b/gi,m=>m.replace(' ',''));
+  const sameInput=(a,b)=>!!b&&!!normalizeInput(b)&&normalizeInput(a)===normalizeInput(b);
   if(step==='prepare'&&!document.hidden&&fields().length===1&&window.__previousInput&&pair===key()){
-   const prior=[...document.querySelectorAll('div,span,p,label,pre')].filter(e=>visible(e)&&!e.closest('button,a,[role=button]')&&e.innerText.trim()===window.__previousInput.trim()&&![...e.children].some(child=>child.innerText?.trim()===window.__previousInput.trim()));
-   if(prior.length===1){prior[0].click();for(let i=0;i<60&&fields().length!==2;i++)await sleep(100)}
+   let prior=[...document.querySelectorAll('div,span,p,label,pre')].filter(e=>visible(e)&&!e.closest('button,a,[role=button]')&&e.innerText.trim()===window.__previousInput.trim()&&![...e.children].some(child=>child.innerText?.trim()===window.__previousInput.trim()));
+   if(!prior.length)prior=[...document.querySelectorAll('#doctor-translate .display-text')].filter(e=>visible(e)&&sameInput(e.innerText,window.__previousInput));
+         if(prior.length===1){prior[0].click();for(let i=0;i<60&&fields().length!==2;i++)await sleep(100)}
   }
   const valid=()=>!document.hidden&&(fields().length===2||['pair','verify'].includes(step)&&fields().length===1)&&langs().every(v=>v&&v.length<45)&&langs()[0]!==langs()[1]&&(!pair||key()===pair)&&!document.querySelector('input[type=password]');
   const result=()=>fields()[0]?.value||'';
@@ -138,8 +141,8 @@ async function translate(step,value,pair){
   }
   const translateButton=()=>[...document.querySelectorAll('button,[role=button]')].filter(e=>visible(e)&&!e.disabled&&[e.title,e.getAttribute('aria-label'),e.innerText].some(t=>t?.trim()==='Translate'));
   if(step==='prepare'){
-   if(f.value.trim()&&f.value!==window.__previousInput)return {error:'Clear existing caregiver text first.'};
-   if(f.value.trim()){
+   if(f.value.trim()&&!sameInput(f.value,window.__previousInput))return {error:'Clear existing caregiver text first.'};
+      if(f.value.trim()){
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(f,'');
     f.dispatchEvent(new Event('input',{bubbles:true}));for(let i=0;i<60&&result().trim();i++)await sleep(100);
    }
