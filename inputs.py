@@ -23,7 +23,7 @@ def candidates(path):
                 positions,values=map(list,zip(*pairs))
                 header=norm(values[0])
                 if header in OTHER or re.match(r'^(translation|translated|target|output) ',header):continue
-                named=header in SOURCE
+                named=header in SOURCE or bool(re.fullmatch(r'(?:input|source)(?: phrases?| text)?\s*\([^()]+\)',values[0],re.I))
                 data=values[1:] if named else values
                 if not data:continue
                 if not named and len(cols)>1 and all(v.isdecimal() for v in data):continue

@@ -1,0 +1,7 @@
+{
+ "manifest_version":3,"name":"Phrase Recorder","version":"1.4.3","minimum_chrome_version":"116",
+ "permissions":["activeTab","tabCapture","offscreen","scripting"],
+ "host_permissions":["http://127.0.0.1/*"],
+ "action":{"default_title":"Connect this tab to Phrase Recorder","default_popup":"popup.html"},
+ "background":{"service_worker":"worker.js"}
+}

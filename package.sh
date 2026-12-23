@@ -7,9 +7,12 @@ python3 -m pip check
 app="${1:-$HOME/Desktop/Phrase Recorder.app}"
 test ! -e "$app" || { echo "Destination already exists"; exit 1; }
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+cp -R extension "$app/Contents/Resources/"
+cp bridge.py "$app/Contents/Resources/"
 cp results.py inputs.py app.py native.py detect.js recorder.py teach.js share.html README.md "$app/Contents/Resources/"
 python3 build_icon.py "$app/Contents/Resources/Phrase.icns"
 swiftc -parse-as-library -target arm64-apple-macos15.0 Native.swift -o "$app/Contents/Resources/Native"
+swiftc -parse-as-library -target arm64-apple-macos15.0 ChromeAudio.swift -o "$app/Contents/Resources/ChromeAudio"
 lib=$(python3 -c 'import sysconfig;print(sysconfig.get_path("purelib"))')
 mkdir "$app/Contents/Resources/packages"
 for name in et_xmlfile greenlet imageio_ffmpeg openpyxl playwright; do

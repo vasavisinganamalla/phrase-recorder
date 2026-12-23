@@ -3,7 +3,7 @@ from tkinter import ttk, filedialog, messagebox, simpledialog
 from pathlib import Path
 import threading,sys,subprocess
 import recorder as r
-import native,json,queue
+import native,json,queue,bridge
 
 from inputs import candidates
 root=tk.Tk()
@@ -38,7 +38,7 @@ loaded=[]
 origin='pasted'
 folder=Path.home()/'Desktop'
 cancel=threading.Event()
-status=tk.StringVar(value='Add phrases to begin.')
+status=tk.StringVar(value='Google Sheets? Copy one column without its header and paste it above.')
 def choose_list(options):
     if len(options)==1:return options[0]
     window=tk.Toplevel(root);window.title('Choose your phrases');window.geometry('650x345')
@@ -84,7 +84,7 @@ def values():
 def update_count(*args):
     n=len(values())
     count.set(f'{n} phrase'+('' if n==1 else 's'))
-    if str(start['state'])!='disabled':status.set('Ready to record.' if n else 'Add phrases to begin.')
+    if str(start['state'])!='disabled':status.set('Ready to record.' if n else 'Ready for manual recording. Add phrases for automatic playback.')
     text.edit_modified(False)
 bar=line(tk.Frame(box,bg=bg),2)
 ttk.Button(bar,text='Choose Excel…',command=browse).pack(side='left')
@@ -101,25 +101,48 @@ text.bind('<<Modified>>',lambda e:update_count() if text.edit_modified() else No
 targets=['Google Translate','ChatGPT','DeepL','Helen','CTT','K2 Translate','Other website','Mac application']
 from results import identify
 requests=queue.Queue()
-selected=tk.StringVar(value='Open Chrome here, then select your website tab.')
+selected=tk.StringVar(value='Temporary profile only. For your own profile choose Current Chrome tab.')
 available={}
 def update_tabs(items):
     global available
     available=items
     tabs['values']=list(items)
+    if not items and mode.get()=='Managed Chrome':
+        selected.set('No managed tabs. Choose Current Chrome tab for your existing profile.')
+        progress['value']=0
+        return
     if selected.get() not in items:
         selected.set(next(iter(items)) if len(items)==1 else 'Choose your website tab' if items else 'Open a site in the recorder Chrome window')
+def open_target(page,action):
+    if action=='Google Translate':
+        page.goto('https://translate.google.com/',wait_until='domcontentloaded')
+    elif action=='CTT':
+        page.goto('https://www.caretotranslate.com/learn/try-the-app',wait_until='domcontentloaded')
+    else:
+        page.set_content('<title>Phrase Recorder</title><main style="font:24px system-ui;margin:12vh auto;max-width:720px"><h1>Open your website here</h1>Use the address bar, sign in and select the languages. Return to Phrase Recorder when ready.</main>')
+
+def activate_target(context,known,action):
+    page=known.get(action)
+    if page is None or page.is_closed() or (action=='Google Translate' and r.urlsplit(page.url).hostname!='translate.google.com'):
+        page=context.new_page()
+        known[action]=page
+        open_target(page,action)
+    page.bring_to_front()
+    return page
+
 def browser_loop():
     while True:
         action=requests.get()
+        if not isinstance(action,str):
+            root.after(0,finish,'Selected tab closed. Choose Current Chrome tab for your regular profile.')
+            continue
         try:
             with r.sync_playwright() as pw:
                 context=pw.chromium.launch_persistent_context('',channel='chrome',headless=False,no_viewport=True,args=['--start-maximized','--disable-background-timer-throttling','--disable-renderer-backgrounding'])
                 page=context.pages[0] if context.pages else context.new_page()
-                if action=='Google Translate':
-                    page.goto('https://translate.google.com/',wait_until='domcontentloaded')
-                else:
-                    page.set_content('<title>Phrase Recorder</title><main style="font:24px system-ui;margin:12vh auto;max-width:720px"><h1>Open your website here</h1>Use the address bar, sign in and select the languages. Return to Phrase Recorder when ready.</main>')
+                try:open_target(page,action)
+                except Exception:root.after(0,finish,'Page unavailable. Select another open tab or use Current Chrome tab.')
+                known={action:page}
                 last=None
                 while context.pages:
                     items={};lookup={}
@@ -128,38 +151,72 @@ def browser_loop():
                         try:key=f'{idx+1}. {p.title()[:45]}  ·  {r.urlsplit(p.url).hostname}'
                         except Exception:continue
                         items[key]=id(p);lookup[id(p)]=p
-                    if items!=last:root.after(0,update_tabs,items);last=items
+                    if items!=last:
+                        root.after(0,update_tabs,items)
+                        if last is not None:
+                            fresh=[k for k,v in items.items() if v not in last.values()]
+                            if len(fresh)==1:root.after(0,selected.set,fresh[0])
+                        last=items
                     try:job=requests.get(timeout=.35)
                     except queue.Empty:
-                        context.pages[0].wait_for_timeout(25);continue
+                        try:context.pages[0].wait_for_timeout(25)
+                        except Exception:pass
+                        continue
                     if isinstance(job,str):
-                        context.pages[0].bring_to_front();continue
+                        try:opened=activate_target(context,known,job)
+                        except Exception:
+                            root.after(0,finish,'Page unavailable. Select another tab or choose Current Chrome tab.')
+                            continue
+                        for key,value in items.items():
+                            if value==id(opened):root.after(0,selected.set,key)
+                        continue
                     ident,rows,identity,preview=job
+                    root.after(0,status.set,'Checking the selected tab and playback controls…')
                     msg=''
                     try:
                         page=lookup.get(ident)
                         if not page:raise ValueError('Selected tab closed. Select the correct tab again.')
+                        page.bring_to_front()
                         r.run_page(context,page,rows,page.evaluate('location.origin+location.pathname'),Path.home()/'Desktop',identity,ask,lambda *a:root.after(0,show,*a),cancel.is_set,preview)
                     except KeyboardInterrupt:msg='Stopped. Start again with the same settings to resume.'
                     except Exception as e:msg='Stopped. '+str(e).split('Call log:')[0][:210]
                     finally:
                         for tab in list(context.pages):
-                            if tab.url=='http://127.0.0.1:8765/':tab.close()
+                            if getattr(tab,'_phrase_control',False) and tab.url=='http://127.0.0.1:8765/':
+                                try:tab.close()
+                                except Exception:pass
                         root.after(0,finish,msg)
-        except Exception as exc:root.after(0,finish,'Chrome closed. Reopen Chrome here to continue.')
+        except Exception as exc:
+            root.after(0,finish,'Temporary Chrome closed. Choose Current Chrome tab to use your existing profile.')
         finally:root.after(0,update_tabs,{})
 threading.Thread(target=browser_loop,daemon=True).start()
 sitebar=title('2','Target',6)
-mode=ttk.Combobox(sitebar,values=['Website','Mac app'],state='readonly',width=10)
+mode=ttk.Combobox(sitebar,values=['Current Chrome tab','Managed Chrome','Mac app'],state='readonly',width=19)
 mode.current(0);mode.pack(side='left',padx=5)
 target=ttk.Combobox(sitebar,values=targets[:-1],state='readonly',width=18)
 target.current(0);target.pack(side='left')
 appChoice=ttk.Combobox(sitebar,state='readonly',width=24)
 choices={}
-openButton=ttk.Button(sitebar,text='Open Chrome',command=lambda:requests.put(target.get()))
+openButton=ttk.Button(sitebar,text='New profile',command=lambda:requests.put(target.get()))
 tabs=line(ttk.Combobox(box,state='readonly',textvariable=selected),7)
+def setup_extension():
+    path=Path(__file__).resolve().parent/'extension'
+    subprocess.Popen(['open',str(path)])
+    messagebox.showinfo('One-time Chrome setup','In your chosen Chrome profile, open chrome://extensions. Enable Developer mode, click Load unpacked and choose the extension folder just opened in Finder. Drag that folder into the chooser if needed. Pin Phrase Recorder. Do not enable remote debugging.')
+setupButton=ttk.Button(sitebar,text='Extension setup',command=setup_extension)
 def change(*args):
     global choices
+    if args and str(start['state'])!='disabled':
+        progress['value']=0
+        status.set('Use the selected profile in your regular Chrome window.' if mode.get()=='Current Chrome tab' else 'Select a target before starting.')
+    setupButton.pack_forget()
+    if mode.get()=='Current Chrome tab':
+        mode.configure(width=19)
+        appChoice.pack_forget();target.pack_forget();tabs.grid_remove();openButton.pack_forget()
+        setupButton.pack(side='right')
+        guide.set('Use your usual Chrome profile. Click Start recording, then connect the extension in that tab. Helen detects the Caregiver and Patient languages automatically. For CTT, unlock the demo first.')
+        return
+    mode.configure(width=15)
     if mode.get()=='Mac app':
         target.pack_forget();tabs.grid_remove();openButton.pack_forget()
         appChoice.pack(side='left')
@@ -170,7 +227,9 @@ def change(*args):
         guide.set('Experimental. Keep one window open in the selected app. Select its languages, then Start recording. Allow Accessibility and screen recording if asked.')
     else:
         appChoice.pack_forget();target.pack(side='left');openButton.pack(side='right');tabs.grid()
-        guide.set('Open Chrome here. Sign in if needed and choose languages in that window. Select its tab above, then Start recording and share that tab with audio.')
+        guide.set('New profile opens a temporary Chrome session with separate sign-in. To keep your tabs and account, choose Current Chrome tab instead.')
+        if target.get()=='CTT':
+            guide.set('Choose Current Chrome tab for CTT. Unlock the public demo yourself, choose both languages and connect the extension.')
 mode.bind('<<ComboboxSelected>>',change)
 guide=tk.StringVar()
 review=tk.BooleanVar(value=False)
@@ -186,8 +245,9 @@ def show(*args):
     global folder
     msg=' '.join(map(str,args))
     if args[0]=='Saving to': folder=args[1]
-    if msg.startswith('Recording '):guide.set('Keep the target window open and avoid other sounds. Stop after clip keeps approved recordings. Show results opens this batch.')
-    if msg.startswith('Recording '):
+    if msg.startswith('Code '):guide.set('Connect on your chosen translator tab. For manual recording, wait for the Recording message, then play the tab yourself.')
+    if msg.startswith('Recording ') and '/' in msg:guide.set('Keep the target window open and avoid other sounds. Stop after clip keeps approved recordings. Show results opens this batch.')
+    if msg.startswith('Recording ') and '/' in msg:
         n,total=map(int,msg.split()[1].split('/'))
         progress['value']=100*(n-1)/total
     if msg.startswith('All clips'):
@@ -197,7 +257,10 @@ def show(*args):
     if msg.startswith('Review pending'):guide.set('Your video is saved. Start with the same phrases and settings to record it again. Earlier approved clips are kept.')
     status.set(msg)
 def dialog(prompt):
-    root.lift()
+    status.set('Waiting for your response. '+prompt[:125])
+    root.deiconify();root.lift();root.attributes('-topmost',True)
+    root.after(700,lambda:root.attributes('-topmost',False))
+    root.update_idletasks()
     if prompt.startswith(('Hover','Prepare')):
         if messagebox.askokcancel('Teach controls',prompt):return ''
     elif prompt.startswith('Log in'):
@@ -225,12 +288,22 @@ def ask(prompt):
     if not answer or cancel.is_set():raise KeyboardInterrupt
     return answer[0]
 def finish(msg):
+    stop.configure(text='Stop after clip')
     start.configure(state='normal')
     stop.configure(state='disabled')
-    if msg:status.set(msg)
+    if msg:
+        progress['value']=0
+        if 'TargetClosedError' in msg or 'Target page, context or browser has been closed' in msg:
+            msg='The temporary Chrome session closed. Choose Current Chrome tab for your usual profile. Your phrases are still loaded.'
+        status.set(msg)
+    elif status.get().startswith(('Setting up','Waiting for','Code ')):status.set('Setup ended. Select the tab and click Start recording again.')
 def worker(rows,site,identity,preview):
     msg=''
     try:
+        if site=='existing':
+            bridge.run(rows,identity,lambda *a:root.after(0,show,*a),cancel.is_set,ask,preview)
+            root.after(0,finish,'')
+            return
         runner=native.run if isinstance(site,tuple) else r.run
         runner(rows,site,Path.home()/'Desktop',identity,ask,lambda *a:root.after(0,show,*a),cancel.is_set,preview)
     except KeyboardInterrupt:msg='Stopped. Start again with the same settings to resume.'
@@ -244,24 +317,29 @@ def launch():
             updated=identify(file,{k:origin[k] for k in ('sheet','column','positions','header')})
             if 'backup' not in updated:raise ValueError('The workbook changed. Choose it again to refresh the preview.')
             identity=updated
-        if not rows:raise ValueError('No phrases found.')
+        if not rows and mode.get()!='Current Chrome tab':raise ValueError('Paste one column of phrases from Google Sheets, or download Microsoft Excel (.xlsx) and choose that file.')
         if any('\t' in x for x in rows):raise ValueError('Paste just one column.')
         name=target.get()
         site=None
-        if mode.get()=='Mac app':
+        if mode.get()=='Current Chrome tab':
+            name='Chrome tab';site='existing'
+            stop.configure(text='Stop after clip' if rows else 'Stop recording')
+        elif mode.get()=='Mac app':
             name=appChoice.get()
             if name not in choices:raise ValueError('Select an open Mac application first.')
             site=(name,choices[name])
         else:
             site=available.get(selected.get())
-            if not site:raise ValueError('Use Open Chrome, open your website there and select its tab.')
+            if not site:raise ValueError('Click New profile here. Open the translator in that window and select its tab. Your regular Chrome tabs are separate.')
+            if selected.get().endswith(' ·  docs.google.com'):raise ValueError('Google Sheets is the input. Copy one column into Phrase Recorder and select the translator as your target.')
+            if name=='Google Translate' and not selected.get().endswith(' ·  translate.google.com'):raise ValueError('Select your Google Translate tab or click New profile to open it.')
         cancel.clear()
         guide.set('Confirm the selected target and share tab audio when prompted. Keep the window open. The batch runs automatically after setup.')
         progress['value']=0
         start.configure(state='disabled')
         stop.configure(state='normal')
         status.set(f'Setting up {name} for {len(rows)} phrases…')
-        if isinstance(site,tuple):threading.Thread(target=worker,args=(rows,site,identity,review.get()),daemon=True).start()
+        if site=='existing' or isinstance(site,tuple):threading.Thread(target=worker,args=(rows,site,identity,review.get()),daemon=True).start()
         else:requests.put((site,rows,identity,review.get()))
     except Exception as e:messagebox.showerror('Check input',str(e))
 start=ttk.Button(buttons,text='Start recording',command=launch,default='active',width=18)

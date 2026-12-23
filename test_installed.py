@@ -31,6 +31,11 @@ def launch(self,*args,**kw):
  kw['args']+=['--mute-audio','--auto-select-tab-capture-source-by-title='+tag,'--disable-backgrounding-occluded-windows']
  return oldlaunch(self,*args,**kw)
 BrowserType.launch_persistent_context=launch
+oldcontent=Page.set_content
+def setup(p,html,**kw):
+ if 'Open your website here' in html:return p.goto('https://translate.google.com/')
+ return oldcontent(p,html,**kw)
+Page.set_content=setup
 oldgoto=Page.goto
 def goto(p,url,**kw):
  if url=='http://127.0.0.1:8765/':
@@ -74,7 +79,8 @@ root=app['root']
 app['filedialog'].askopenfilename=lambda **kw:str(xlsx)
 app['browse']()
 app['review'].set(True)
-app['openButton'].invoke()
+app['target'].set('Other website')
+app['mode'].set('Managed Chrome');app['change']();app['openButton'].invoke()
 app['simpledialog'].askstring=lambda *a,**kw:'English-Spanish'
 messagebox.askokcancel=lambda *a,**kw:True
 messagebox.showerror=lambda *a,**kw: (_ for _ in ()).throw(RuntimeError(str(a)))

@@ -14,4 +14,5 @@ with TemporaryDirectory() as d:
     assert read([['Source text','Translation (Spanish)'],['Yes','Sí']])==[['Yes']]
     assert read([['Hello','Hola'],['Yes','Sí']])==[['Hello','Yes'],['Hola','Sí']]
     assert read([[None,None],['','世界']])==[['世界']]
-    print('Six import tests passed')
+    assert read([['INPUT (ENGLISH)'],['Hello']])==[['Hello']]
+    print('Seven import tests passed')

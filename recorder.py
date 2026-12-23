@@ -44,6 +44,7 @@ def controller(context,page):
         navigator.mediaDevices.setCaptureHandleConfig({handle:token,permittedOrigins:['http://127.0.0.1:8765']})
     }""",token)
     control=context.new_page()
+    control._phrase_control=True
     html=Path(__file__).with_name('share.html').read_text()
     control.route('http://127.0.0.1:8765/',lambda route:route.fulfill(content_type='text/html',body=html))
     control.goto('http://127.0.0.1:8765/')
@@ -90,6 +91,7 @@ def playback(page,selector,cap,limit=120):
     button=page.locator(selector)
     initial=page.evaluate(STATE,selector)[2]
     start=now()
+    check_target(page,None,selector)
     button.click(timeout=5000)
     page.mouse.move(2,2)
     paused=False
@@ -112,11 +114,42 @@ def playback(page,selector,cap,limit=120):
         page.wait_for_timeout(80)
     raise RuntimeError('Playback timed out. Batch stopped.')
 
+def check_target(page, field=None, action=None):
+    """Reject lead forms and verification screens before teaching or entering text."""
+    if urlsplit(page.url).hostname=='docs.google.com':
+        raise RuntimeError('Select the translator tab. Copy phrases from Google Sheets or choose a downloaded .xlsx file.')
+    problem=page.evaluate(r"""([field,action])=>{
+        const visible=e=>e.getClientRects().length && getComputedStyle(e).visibility!=='hidden';
+        const any=(sel,scope=document)=>[...scope.querySelectorAll(sel)].some(visible);
+        const path=decodeURIComponent(location.pathname).toLowerCase();
+        if(/failed to validate captcha|verify you are human|captcha verification failed|for testing purposes only.*captcha/i.test(document.body.innerText)||
+           any('iframe[src*="recaptcha" i],iframe[src*="hcaptcha" i],iframe[title*="captcha" i],.g-recaptcha,.h-captcha,[data-sitekey]'))
+            return 'This page shows a CAPTCHA or verification step.';
+        if(any('input[type=password]') || [...document.forms].some(f=>any('input[type=email],input[type=tel],input[autocomplete=email]',f)))
+            return 'This page contains a sign-in or contact form.';
+        for(const sel of [field,action]){
+            if(!sel)continue;
+            const e=document.querySelector(sel);
+            if(!e)continue;
+            const label=[e.name,e.placeholder,e.title,e.getAttribute('aria-label'),e.innerText].filter(Boolean).join(' ');
+            if(/request (a )?(demo|trial)|book (a )?demo|try the app|sign (up|in)|contact us|subscribe|full name|email address|phone number/i.test(label))
+                return 'This control belongs to a registration or contact form.';
+        }
+        return '';
+    }""",[None if field=='textarea:visible' else field,action])
+    if problem:
+        raise RuntimeError(problem+' Open the working translation screen with a phrase field, translated text and Play, then select its tab.')
+
 def record(page,field,play,phrase,source,path,submit=None,result=None):
     page.bring_to_front()
+    check_target(page,field,submit or play)
     entry=page.locator(field)
     before=page.locator(result).last.inner_text() if result and page.locator(result).count() else ''
     if not entry.is_editable(): raise RuntimeError('Input is no longer editable. Teach controls again.')
+    if play==DEEP:
+        entry.fill('')
+        page.wait_for_function("""sel=>!document.querySelector(sel)?.innerText.trim()""",arg=result,timeout=8000)
+        before=''
     if play==GOOGLE:
         clear=page.locator('button[aria-label="Clear source text"]')
         if clear.is_visible():
@@ -126,6 +159,7 @@ def record(page,field,play,phrase,source,path,submit=None,result=None):
         page.locator(play).wait_for(state='hidden')
         page.locator(result).wait_for(state='hidden')
         before=''
+    check_target(page,field,submit or play)
     entry.fill(phrase)
     page.wait_for_timeout(1500)
     if entry.evaluate("e=>e.value??e.innerText").strip()!=phrase:
@@ -141,6 +175,7 @@ def record(page,field,play,phrase,source,path,submit=None,result=None):
             }
         }""",result)
     if submit:
+        check_target(page,field,submit)
         page.locator(submit).click(timeout=8000)
     current=None
     if result:
@@ -157,6 +192,7 @@ def record(page,field,play,phrase,source,path,submit=None,result=None):
     if play==GOOGLE:
         page.locator(play).wait_for(state='visible',timeout=15000)
         page.wait_for_timeout(600)
+    check_target(page,field,play)
     page.locator(play).click(trial=True)
     page.mouse.move(2,2)
     begin(source)
@@ -176,6 +212,9 @@ def phrases(sheet,col,row):
         if value is not None and str(value).strip():
             yield str(value).strip()
 
+DEEP='button[data-testid="translator-speaker-target"]'
+DEEP_FIELD='d-textarea[name="source"] [contenteditable="true"]'
+DEEP_RESULT='d-textarea[name="target"]'
 GOOGLE='button[aria-label="Listen to translation"]'
 
 def digest(path):
@@ -204,10 +243,18 @@ def checkpoint(folder,i,state,value):
         print(i,state,value,file=f)
 
 def languages(page):
+    if urlsplit(page.url).hostname in ('deepl.com','www.deepl.com'):
+        return page.evaluate("""()=>['source','target'].map(side=>document.querySelector('[data-testid="translator-'+side+'-lang-btn"]')?.innerText?.trim()||document.querySelector('d-textarea[name="'+side+'"]')?.getAttribute('lang')||'')""")
     q=parse_qs(urlsplit(page.url).query)
     return [q.get(k,[''])[0] for k in ('sl','tl')]
 
 def controls(page,site,input=input,print=print):
+    check_target(page)
+    if urlsplit(page.url).hostname in ('deepl.com','www.deepl.com'):
+        if page.locator(DEEP_FIELD).count()!=1 or page.locator(DEEP_RESULT).count()!=1:
+            raise RuntimeError('Choose DeepL Translate text. Close any sign-in or cookie prompt and retry.')
+        print('DeepL text controls found. Share this translator tab with audio.')
+        return DEEP_FIELD,DEEP,None,DEEP_RESULT
     if urlsplit(page.url).hostname=='translate.google.com' and page.locator('textarea:visible').count()==1:
         print('Google Translate uses the translated Listen button (English interface).')
         return 'textarea:visible',GOOGLE,None,'span[jsname="jqKxS"][lang]'
@@ -274,8 +321,9 @@ def run_page(context,page,rows,url,folder,workbook,input,print,stopped,preview):
     page.set_default_timeout(8000)
     page.bring_to_front()
     site=page.evaluate('location.origin+location.pathname')
+    check_target(page)
     codes=languages(page)
-    lang='-'.join(codes) if all(codes) and urlsplit(page.url).hostname=='translate.google.com' else input('Enter the selected language pair and voice for resume.').strip()
+    lang='-'.join(codes) if all(codes) and urlsplit(page.url).hostname in ('translate.google.com','www.deepl.com','deepl.com') else input('Enter the selected language pair and voice for resume.').strip()
     if not lang: raise ValueError('A language label is required.')
     page.bring_to_front()
     field,play,submit,result=controls(page,site,input,print)

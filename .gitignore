@@ -22,3 +22,14 @@
 !test_results.py
 !test_writeback.py
 !requirements.txt
+!test_target.py
+!bridge.py
+!test_bridge.py
+!extension/
+!extension/*.js
+!extension/*.html
+!extension/manifest.json
+!ChromeAudio.swift
+!test_chrome.js
+!test_ctt.py
+!test_helen.py
